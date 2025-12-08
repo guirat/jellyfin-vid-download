@@ -1,0 +1,29 @@
+version: "3.8"
+
+services:
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    container_name: jellyfin
+    environment:
+      - TZ=Europe/Paris
+    volumes:
+      - /data/jellyfin/config:/config
+      - /data/jellyfin/cache:/cache
+      - /data/library:/media
+    ports:
+      - 8096:8096
+    restart: unless-stopped
+
+  video-downloader:
+    build: .
+    container_name: video-downloader
+    environment:
+      - TZ=Europe/Paris
+    volumes:
+      - /data/library:/data/library
+      - ./app/config:/app/config
+    ports:
+      - 8000:8000
+    restart: unless-stopped
+    depends_on:
+      - jellyfin

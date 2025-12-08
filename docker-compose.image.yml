@@ -1,0 +1,31 @@
+version: "3.8"
+
+services:
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    container_name: jellyfin
+    environment:
+      - TZ=Europe/Paris
+    volumes:
+      - /data/jellyfin/config:/config
+      - /data/jellyfin/cache:/cache
+      - /data/library:/media
+    ports:
+      - 8096:8096
+    restart: unless-stopped
+
+  video-downloader:
+    # Replace 'your-registry/video-downloader:latest' with your actual image name
+    # Or use 'video-downloader:latest' if you built it locally
+    image: video-downloader:latest
+    container_name: video-downloader
+    environment:
+      - TZ=Europe/Paris
+    volumes:
+      - /data/library:/data/library
+      - ./app/config:/app/config
+    ports:
+      - 8000:8000
+    restart: unless-stopped
+    depends_on:
+      - jellyfin
