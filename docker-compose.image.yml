@@ -23,7 +23,7 @@ services:
       - TZ=Europe/Paris
     volumes:
       - /data/library:/data/library
-      - ./app/config:/app/config
+      - /opt/jellyfin-vid-download/app/config:/app/config
     ports:
       - 8000:8000
     restart: unless-stopped

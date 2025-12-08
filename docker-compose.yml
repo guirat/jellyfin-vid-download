@@ -15,13 +15,13 @@ services:
     restart: unless-stopped
 
   video-downloader:
-    build: .
+    build: /opt/jellyfin-vid-download
     container_name: video-downloader
     environment:
       - TZ=Europe/Paris
     volumes:
       - /data/library:/data/library
-      - ./app/config:/app/config
+      - /opt/jellyfin-vid-download/app/config:/app/config
     ports:
       - 8000:8000
     restart: unless-stopped

@@ -8,7 +8,7 @@ REGISTRY="${REGISTRY:-}"
 
 # Build the image
 echo "Building Docker image: ${IMAGE_NAME}:${IMAGE_TAG}"
-docker build -t ${IMAGE_NAME}:${IMAGE_TAG} .
+docker build -t ${IMAGE_NAME}:${IMAGE_TAG} /opt/jellyfin-vid-download
 
 # If registry is specified, tag and optionally push
 if [ -n "$REGISTRY" ]; then
