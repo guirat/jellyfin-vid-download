@@ -5,7 +5,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import yt_dlp
 import os
+import re
 import json
+import subprocess
+import urllib.request
+import urllib.error
 from pathlib import Path
 from typing import Optional
 import logging
@@ -48,6 +52,77 @@ def save_config(library_path: str):
     with open(CONFIG_FILE, 'w') as f:
         json.dump(config, f, indent=2)
 
+DAILYMOTION_URL_RE = re.compile(
+    r'(?:dailymotion\.com/video/|dai\.ly/)([a-zA-Z0-9]+)'
+)
+DAILYMOTION_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/120.0.0.0 Safari/537.36"
+)
+
+
+def is_dailymotion_url(url: str) -> bool:
+    return bool(DAILYMOTION_URL_RE.search(url))
+
+
+def _extract_dailymotion_id(url: str) -> str:
+    match = DAILYMOTION_URL_RE.search(url)
+    if not match:
+        raise ValueError(f"Could not extract Dailymotion video ID from: {url}")
+    return match.group(1)
+
+
+def _fetch_dailymotion_metadata(video_id: str) -> dict:
+    api_url = f"https://www.dailymotion.com/player/metadata/video/{video_id}"
+    req = urllib.request.Request(api_url, headers={"User-Agent": DAILYMOTION_UA})
+    with urllib.request.urlopen(req) as resp:
+        return json.loads(resp.read().decode())
+
+
+def _get_dailymotion_m3u8_url(metadata: dict) -> str:
+    for quality in metadata.get("qualities", {}).values():
+        for stream in quality:
+            if stream.get("type") == "application/x-mpegURL":
+                return stream["url"]
+    raise ValueError("No HLS stream found in Dailymotion metadata.")
+
+
+def _sanitize_filename(name: str) -> str:
+    return re.sub(r'[\\/:*?"<>|]', '_', name).strip()
+
+
+def download_dailymotion(url: str, library_path: str) -> str:
+    """Download a Dailymotion video via HLS+ffmpeg. Returns the title."""
+    video_id = _extract_dailymotion_id(url)
+    logger.info(f"Dailymotion video ID: {video_id}")
+
+    try:
+        metadata = _fetch_dailymotion_metadata(video_id)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Failed to fetch Dailymotion metadata: HTTP {e.code}")
+
+    title = metadata.get("title", video_id)
+    m3u8_url = _get_dailymotion_m3u8_url(metadata)
+
+    output_path = os.path.join(library_path, _sanitize_filename(title) + ".mp4")
+    logger.info(f"Downloading Dailymotion video '{title}' to {output_path}")
+
+    cmd = [
+        "ffmpeg",
+        "-i", m3u8_url,
+        "-c", "copy",
+        "-bsf:a", "aac_adtstoasc",
+        "-y",
+        output_path,
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"ffmpeg failed: {result.stderr.strip()[-500:]}")
+
+    return title
+
+
 class DownloadRequest(BaseModel):
     url: str
     library_path: Optional[str] = None
@@ -79,10 +154,27 @@ async def update_config(config: ConfigRequest):
 async def download_video(request: DownloadRequest):
     """Download video from URL"""
     library_path = request.library_path or load_config()
-    
+
     # Ensure library path exists
     Path(library_path).mkdir(parents=True, exist_ok=True)
-    
+
+    # Dailymotion: yt-dlp can't reliably resolve their HLS streams, so use the
+    # dedicated metadata-API + ffmpeg path instead.
+    if is_dailymotion_url(request.url):
+        try:
+            title = download_dailymotion(request.url, library_path)
+            return {
+                "status": "success",
+                "message": f"Video '{title}' downloaded successfully",
+                "title": title,
+            }
+        except (ValueError, RuntimeError) as e:
+            logger.error(f"Dailymotion download error: {e}")
+            raise HTTPException(status_code=400, detail=f"Download failed: {e}")
+        except Exception as e:
+            logger.error(f"Unexpected Dailymotion error: {e}")
+            raise HTTPException(status_code=500, detail=f"An error occurred: {e}")
+
     # Configure yt-dlp options
     ydl_opts = {
         'format': 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
